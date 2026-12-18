@@ -1,4 +1,5 @@
 numpy
+scipy
 nibabel
 opencv-python-headless
 scikit-image

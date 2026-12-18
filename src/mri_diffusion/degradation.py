@@ -1,26 +1,40 @@
-"""Synthetic low-resolution images.
+"""Synthetic 1.5T-like images.
 
-The steps and values match brain-mri-sr-baselines, so the diffusion model and
-the interpolation methods are judged on the same kind of input.
+The LR image of a slice is its 1.5T-like band (fields.py) cut in k-space to
+the grid of 1.25 mm pixels, 205 x 205 for 256 x 256, with complex Gaussian
+noise. Taking the magnitude of the noisy complex image gives the Rician noise
+of a magnitude MR image (Gudbjartsson & Patz 1995).
 """
 
 import cv2
 import numpy as np
 
 from mri_diffusion import config
+from mri_diffusion.fields import resample
 
 
-def degrade(hr, rng, scale=config.SCALE, blur_sigma=config.BLUR_SIGMA,
-            noise_sigma=config.NOISE_SIGMA):
-    """Blur an HR slice in [0, 1], shrink it by `scale` and add Gaussian noise."""
-    image = cv2.GaussianBlur(hr, (0, 0), blur_sigma) if blur_sigma > 0 else hr
-    height, width = image.shape
-    lr_size = (max(1, round(width / scale)), max(1, round(height / scale)))
-    # INTER_AREA averages the pixels that are merged, which is what a
-    # coarser acquisition grid does
-    lr = cv2.resize(image, lr_size, interpolation=cv2.INTER_AREA)
+def lr_size(size, target_voxel=config.TARGET_VOXEL_MM, input_voxel=config.INPUT_VOXEL_MM):
+    """Pixels of the 1.5T-like grid for `size` pixels of the 1.0 mm grid, 205 for 256."""
+    return max(1, round(size * target_voxel / input_voxel))
+
+
+def degrade(band, rng, noise_sigma=config.NOISE_SIGMA):
+    """1.5T-like LR slice with lr_size pixels per side, from a band slice in [0, 1].
+
+    noise_sigma is the standard deviation of the real and of the imaginary
+    part of the noise, on the normalized scale. A 2D image without a band of
+    its own, such as a Kaggle image, is its own band, and the cut in k-space
+    removes its finer detail.
+    """
+    height, width = band.shape
+    shape = (lr_size(height), lr_size(width))
+    # one thread, as several data loader workers run this at once
+    lr = resample(np.asarray(band, dtype=np.float32), shape, workers=1)
     if noise_sigma > 0:
-        lr = lr + rng.normal(0.0, noise_sigma, size=lr.shape).astype(np.float32)
+        noise = rng.standard_normal((2, *shape))
+        lr = np.abs(lr + noise_sigma * (noise[0] + 1j * noise[1]))
+    else:
+        lr = lr.real
     return np.clip(lr, 0.0, 1.0).astype(np.float32)
 
 

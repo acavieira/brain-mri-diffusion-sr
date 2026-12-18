@@ -1,8 +1,8 @@
-"""Find the UltraCortex volumes, split them by subject and cache the HR slices.
+"""Find the UltraCortex volumes, split them by subject and cache their slices.
 
-Reading a NIfTI file is slow, so scripts/prepare_data.py runs this once and
-saves the slices of each split in one .npz file. Training then works from
-memory.
+Reading a NIfTI file and simulating the 3T-like and 1.5T-like volumes is
+slow, so scripts/prepare_data.py runs this once and saves the slices of each
+split in one .npz file. Training then works from memory.
 """
 
 import re
@@ -16,6 +16,7 @@ from torch.utils.data import Dataset
 
 from mri_diffusion import config
 from mri_diffusion.degradation import degrade, make_condition
+from mri_diffusion.fields import simulate_volume
 
 
 # array axis of each orientation after nibabel's RAS+ reorientation
@@ -60,12 +61,17 @@ def split_subjects(subjects, val_fraction, test_fraction, seed):
 
 
 def load_volume(path):
-    """Read a NIfTI volume in RAS+ orientation as float32."""
+    """Read a NIfTI volume in RAS+ orientation as float32, with its voxel size in mm.
+
+    nibabel reorders the axes from the affine, so the voxel sizes are taken
+    from the reoriented header and follow the same order.
+    """
     image = nib.as_closest_canonical(nib.load(str(path)))
     volume = image.get_fdata(dtype=np.float32)
     if volume.ndim != 3:
         raise ValueError(f"{path} is not a 3D volume, shape {volume.shape}")
-    return volume
+    zooms = tuple(float(z) for z in image.header.get_zooms()[:3])
+    return volume, zooms
 
 
 def normalize(volume, low=config.LOW_PERCENTILE, high=config.HIGH_PERCENTILE):
@@ -101,31 +107,63 @@ def fit_to_square(image, size):
     return out
 
 
+def pad_to_square(image, size):
+    """Centre an image on a size x size canvas without resizing it.
+
+    The simulated volumes are on a 1.0 mm grid, so their slices keep 1.0 mm
+    pixels. Rows or columns beyond `size` are cut evenly from both sides.
+    """
+    out = np.zeros((size, size), dtype=image.dtype)
+    src, dst = [], []
+    for n in image.shape:
+        if n <= size:
+            start = (size - n) // 2
+            src.append(slice(0, n))
+            dst.append(slice(start, start + n))
+        else:
+            start = (n - size) // 2
+            src.append(slice(start, start + size))
+            dst.append(slice(0, size))
+    out[tuple(dst)] = image[tuple(src)]
+    return out
+
+
 def volume_slices(path):
-    """Yield (orientation, index, HR slice) for the selected slices of one volume."""
-    volume = normalize(load_volume(path))
+    """Yield (orientation, index, HR slice, band slice) for the selected slices of one volume.
+
+    The normalized 9.4T volume gives a 3T-like volume, the HR, and the band of
+    a 1.5T-like volume, from which the LR is made (fields.py). Both are on a
+    1.0 mm grid and their slices are centred on IMAGE_SIZE x IMAGE_SIZE
+    without resizing.
+    """
+    volume, zooms = load_volume(path)
+    target, band = simulate_volume(normalize(volume), zooms)
     for orientation in config.ORIENTATIONS:
-        length = volume.shape[AXIS[orientation]]
+        length = target.shape[AXIS[orientation]]
         for index in central_indices(length, config.SLICES_PER_ORIENTATION):
-            image = fit_to_square(get_slice(volume, orientation, index), config.IMAGE_SIZE)
-            yield orientation, index, image
+            yield (orientation, index,
+                   pad_to_square(get_slice(target, orientation, index), config.IMAGE_SIZE),
+                   pad_to_square(get_slice(band, orientation, index), config.IMAGE_SIZE))
 
 
 def save_split(paths, out_file):
-    """Save every selected slice of the given volumes in one .npz file."""
-    images, subjects, files, orientations, indices = [], [], [], [], []
+    """Save every selected slice of the given volumes, HR and band, in one .npz file."""
+    images, bands, subjects, files, orientations, indices = [], [], [], [], [], []
     for path in paths:
-        for orientation, index, image in volume_slices(path):
+        for orientation, index, image, band in volume_slices(path):
             # float16 halves the file size and the rounding error (below 1e-3)
-            # is far smaller than the noise added to the LR images
+            # is small next to the noise added to the LR images
             images.append(image.astype(np.float16))
+            bands.append(band.astype(np.float16))
             subjects.append(subject_of(path))
             files.append(path.name)
             orientations.append(orientation)
             indices.append(index)
+        print(f"  {path.name}", flush=True)
     np.savez_compressed(
         out_file,
         images=np.stack(images),
+        bands=np.stack(bands),
         subjects=np.array(subjects),
         files=np.array(files),
         orientations=np.array(orientations),
@@ -147,15 +185,20 @@ def to_image(tensor):
 class SliceDataset(Dataset):
     """HR slices with their bicubic condition, both in [-1, 1].
 
-    With fixed_noise=False (training) every read draws new degradation noise,
-    so the model rarely sees the same LR image twice. With fixed_noise=True
-    (validation and test) slice i always gets the seed SEED + i, which keeps
-    the LR input identical across runs and across methods.
+    With fixed_noise=False (training) every read draws a new noise level in
+    TRAIN_NOISE_RANGE and new noise, so the model rarely sees the same LR
+    image twice. With fixed_noise=True (validation and test) slice i always
+    gets NOISE_SIGMA and the seed SEED + i, which keeps the LR input identical
+    across runs and across methods.
     """
 
     def __init__(self, npz_file, fixed_noise):
         data = np.load(npz_file)
+        if "bands" not in data.files:
+            raise ValueError(f"{npz_file} was made with the old x2 degradation, "
+                             f"run scripts/prepare_data.py again")
         self.images = data["images"]
+        self.bands = data["bands"]
         self.subjects = data["subjects"]
         self.files = data["files"]
         self.orientations = data["orientations"]
@@ -168,12 +211,15 @@ class SliceDataset(Dataset):
     def pair(self, i):
         """Return the HR slice, its LR version and the condition, all in [0, 1]."""
         hr = self.images[i].astype(np.float32)
+        band = self.bands[i].astype(np.float32)
         if self.fixed_noise:
-            seed = config.SEED + i
+            rng = np.random.default_rng(config.SEED + i)
+            sigma = config.NOISE_SIGMA
         else:
-            # taken from torch so each DataLoader worker gets different noise
-            seed = int(torch.randint(0, 2**31 - 1, (1,)))
-        lr = degrade(hr, np.random.default_rng(seed))
+            # seed taken from torch so each DataLoader worker gets different noise
+            rng = np.random.default_rng(int(torch.randint(0, 2**31 - 1, (1,))))
+            sigma = rng.uniform(*config.TRAIN_NOISE_RANGE)
+        lr = degrade(band, rng, sigma)
         return hr, lr, make_condition(lr, hr.shape[0])
 
     def __getitem__(self, i):

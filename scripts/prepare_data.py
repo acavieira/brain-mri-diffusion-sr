@@ -1,7 +1,9 @@
-"""Split the subjects and cache the HR slices of every split.
+"""Split the subjects and cache the slices of every split.
 
+Each 9.4T volume becomes a 3T-like volume, whose slices are the HR, and the
+band of a 1.5T-like volume, from which the LR is made when a slice is read.
 Run it once after downloading UltraCortex, and again only if the subjects or
-the slice settings in config.py change:
+the slice settings in config.py change.
 
     python scripts/prepare_data.py
 

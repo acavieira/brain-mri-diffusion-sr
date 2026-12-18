@@ -1,18 +1,19 @@
 """Pass every image of another 2D dataset through the model at the size of the classifier.
 
 Meant for the Kaggle tumour images of brain-mri-few-shot-learning. Each image is
-resized to IMAGE_SIZE x IMAGE_SIZE, which is its HR, degraded exactly like the
-UltraCortex slices (blur, x2 reduction and noise), which is its LR, and enlarged
-back with bicubic interpolation and with the trained model (the mean of
-ALL_SAMPLES samples). Every image and every class goes through the same steps,
-and the HR gives PSNR and SSIM for each image.
+resized to IMAGE_SIZE x IMAGE_SIZE, which is its 3T-like HR with pixels of
+about 1 mm. It is then degraded like the UltraCortex slices, cut in k-space to
+the 1.25 mm grid with the noise of the 1.5T scans, which is its 1.5T-like LR,
+and enlarged back with bicubic interpolation and with the trained model (the
+mean of ALL_SAMPLES samples). Every image and every class goes through the same
+steps, and the HR gives PSNR and SSIM for each image.
 
     python scripts/super_resolve_all.py
 
 Uses best.pt of the run and writes, with the subfolders of SR_INPUT_DIR (train/glioma/...)
 
     ALL_OUTPUT_DIR/hr/          256 x 256
-    ALL_OUTPUT_DIR/lr/          128 x 128
+    ALL_OUTPUT_DIR/lr/          205 x 205
     ALL_OUTPUT_DIR/bicubic/     256 x 256
     ALL_OUTPUT_DIR/diffusion/   256 x 256
     ALL_OUTPUT_DIR/metrics.csv  psnr, psnr_brain, ssim, ssim_brain and mae against the HR
@@ -75,8 +76,8 @@ def seed_of(rel):
 
 
 def make_lr(hr, rel):
-    """LR with the degradation of the UltraCortex slices."""
-    return degrade(hr, np.random.default_rng(seed_of(rel))).astype(np.float32)
+    """1.5T-like LR with the degradation and the noise level of the UltraCortex test slices."""
+    return degrade(hr, np.random.default_rng(seed_of(rel)), config.NOISE_SIGMA).astype(np.float32)
 
 
 def diffusion_mean(model, diffusion, bicubic, device, amp=False, generator=None,

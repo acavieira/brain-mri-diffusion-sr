@@ -17,7 +17,8 @@ RUNS_DIR = Path(os.environ.get("MRI_RUNS_DIR", "runs"))
 RUN_NAME = os.environ.get("MRI_RUN_NAME", "pilot")
 
 # Subjects and splits
-MAX_SUBJECTS = 10          # pilot run, use None for every subject
+_subjects = os.environ.get("MRI_MAX_SUBJECTS", "10")
+MAX_SUBJECTS = None if _subjects == "all" else int(_subjects)   # 10 for the pilot run, "all" for every subject
 VAL_FRACTION = 0.15
 TEST_FRACTION = 0.15
 SEED = 23
@@ -29,10 +30,17 @@ IMAGE_SIZE = 256
 LOW_PERCENTILE = 1.0
 HIGH_PERCENTILE = 99.0
 
-# Degradation, same values as brain-mri-sr-baselines
-SCALE = 2
-BLUR_SIGMA = 0.65
-NOISE_SIGMA = 0.02
+# Degradation. Every 9.4T volume gives a 3T-like target and a 1.5T-like input
+# (fields.py), with the voxel sizes of the ADNI MP-RAGE at 3T and at 1.5T
+# (Jack et al. 2008).
+TARGET_VOXEL_MM = 1.0
+INPUT_VOXEL_MM = 1.25
+# Noise of the 1.5T-like input, as a fraction of the 1st to 99th percentile
+# range. Background noise of 60 IXI T1 scans from the two 1.5T sites (Guy's and
+# IOP), measured with scripts/calibrate_noise.py of brain-mri-slice-sampling.
+# Validation and test use the median, training the 10th to 90th percentile.
+NOISE_SIGMA = 0.00529
+TRAIN_NOISE_RANGE = (0.00472, 0.00606)
 BRAIN_THRESHOLD = 0.05     # HR pixels above this count as brain in psnr_brain
 
 # Diffusion schedule (Ho et al. 2020)

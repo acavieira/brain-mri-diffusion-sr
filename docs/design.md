@@ -9,9 +9,9 @@ choice. Section numbers point to the place in the paper where the detail is.
 | --- | --- | --- | --- |
 | Data | UltraCortex T1w, 9.4 T | Submillimetre HR images without labels. 86 images from 78 healthy adults, MP-RAGE and MP2RAGE at 0.6 to 0.8 mm | Mahler et al. 2025 |
 | Split | by subject, 70/15/15, seed 23 | Some subjects have two scans, so splitting by volume or by slice would leak anatomy between train and test | |
-| Slices | 30 central slices per orientation, 256 x 256 with zero padding | Same protocol as brain-mri-sr-baselines, so the numbers can be compared | |
+| Slices | 30 central slices per orientation of the 3T-like volume, centred on 256 x 256 without resizing | Same number of slices as brain-mri-sr-baselines. Without resizing every pixel is 1.0 mm | |
 | Intensity | 1st and 99th percentile of each volume mapped to 0 and 1, then to [-1, 1] for the network | The DDPM is defined on data scaled to [-1, 1] | Ho et al. 2020, Sec. 3.3 |
-| Degradation | Gaussian blur (sigma 0.65), x2 downsampling with area averaging, Gaussian noise (sigma 0.02) | Same as the baselines. Training draws new noise every time a slice is read, validation and test use one fixed seed per slice | |
+| Degradation | The normalized 9.4 T volume is cut in k-space to the band of 1.0 mm voxels, the 3T-like HR, and to the band of 1.25 mm voxels, the 1.5T-like band, both in 3D and on the same 1.0 mm grid. The LR slice is the band cut to 205 x 205, with complex Gaussian noise that becomes Rician when the magnitude is taken. Its sigma is 0.00529 of the intensity range for validation and test, and is drawn between 0.00472 and 0.00606 for training | A scanner with bigger voxels samples less of k-space, and cutting k-space keeps the field of view. 1.0 and 1.25 mm are the voxels of the ADNI MP-RAGE at 3T and 1.5T. The noise level is the background noise of 60 IXI T1 scans from the two 1.5T sites. Training draws a new level and new noise every time a slice is read, validation and test use one fixed seed per slice | de Leeuw den Bouter et al. 2022. Jack et al. 2008. Gudbjartsson & Patz 1995 |
 
 The slices are cached once by `prepare_data.py`. The old pipeline read the
 whole NIfTI file again for every slice, which made training I/O bound.
@@ -114,9 +114,12 @@ bicubic on all 90 slices, with SSIM 0.794 against 0.737.
 
 - Blau, Y., & Michaeli, T. (2018). The perception-distortion tradeoff. CVPR.
 - Chang, C.-W. et al. (2024). High-resolution MRI synthesis using a data-driven framework with denoising diffusion probabilistic modeling. Physics in Medicine & Biology, 69(4), 045001.
+- de Leeuw den Bouter, M. L., Ippolito, G., O'Reilly, T. P. A., Remis, R. F., van Gijzen, M. B., & Webb, A. G. (2022). Deep learning-based single image super-resolution for low-field MR brain images. Scientific Reports, 12, 6362.
 - Dhariwal, P., & Nichol, A. (2021). Diffusion models beat GANs on image synthesis. NeurIPS 34.
+- Gudbjartsson, H., & Patz, S. (1995). The Rician distribution of noisy MRI data. Magnetic Resonance in Medicine, 34(6), 910-914.
 - Ho, J., Chan, W., Saharia, C., Whang, J., Gao, R., Gritsenko, A., Kingma, D. P., Poole, B., Norouzi, M., Fleet, D. J., & Salimans, T. (2022). Imagen Video: High definition video generation with diffusion models. arXiv:2210.02303.
 - Ho, J., Jain, A., & Abbeel, P. (2020). Denoising diffusion probabilistic models. NeurIPS 33, 6840-6851.
+- Jack, C. R. et al. (2008). The Alzheimer's Disease Neuroimaging Initiative (ADNI): MRI methods. Journal of Magnetic Resonance Imaging, 27(4), 685-691.
 - Mahler, L. et al. (2025). Submillimeter ultra-high field 9.4 T brain MR image collection and manual cortical segmentations. Scientific Data, 12, 635.
 - Nichol, A., & Dhariwal, P. (2021). Improved denoising diffusion probabilistic models. ICML.
 - Saharia, C., Ho, J., Chan, W., Salimans, T., Fleet, D. J., & Norouzi, M. (2023). Image super-resolution via iterative refinement. IEEE TPAMI, 45(4), 4713-4726.

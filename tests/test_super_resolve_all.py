@@ -16,12 +16,12 @@ sr_all = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sr_all)
 
 
-def test_every_image_becomes_a_square_hr_and_a_half_size_lr():
+def test_every_image_becomes_a_square_hr_and_a_1_5t_like_lr():
     rng = np.random.default_rng(0)
     for shape in [(300, 400), (100, 120), (512, 512), (240, 300)]:
         hr = sr_all.to_hr(rng.random(shape).astype(np.float32))
         lr = sr_all.make_lr(hr, Path("train/glioma/a.jpg"))
-        assert hr.shape == (256, 256) and lr.shape == (128, 128)
+        assert hr.shape == (256, 256) and lr.shape == (205, 205)
         assert 0.0 <= hr.min() and hr.max() <= 1.0 and 0.0 <= lr.min() and lr.max() <= 1.0
 
 
@@ -44,7 +44,7 @@ def test_diffusion_mean_keeps_the_size():
 
 def test_metrics_mark_images_without_real_detail_at_256():
     hr = sr_all.to_8bit(np.random.default_rng(1).random((256, 256)))
-    saved = {"hr": hr, "lr": hr[::2, ::2], "bicubic": hr, "diffusion": hr}
+    saved = {"hr": hr, "lr": hr[:205, :205], "bicubic": hr, "diffusion": hr}
     big = sr_all.metric_rows(Path("test/no_tumor/x.jpg"), (300, 400), saved)
     small = sr_all.metric_rows(Path("test/no_tumor/y.jpg"), (200, 252), saved)
     assert [r[4] for r in big] == ["bicubic", "diffusion"]
@@ -62,7 +62,7 @@ def test_metrics_are_filled_for_images_saved_without_their_row(tmp_path):
     for version in sr_all.VERSIONS:
         out = sr_all.out_path(dst, version, rel)
         out.parent.mkdir(parents=True, exist_ok=True)
-        size = 128 if version == "lr" else 256
+        size = 205 if version == "lr" else 256
         cv2.imwrite(str(out), np.full((size, size), 120, dtype=np.uint8))
     metrics = dst / "metrics.csv"
     assert sr_all.is_done(dst, rel) and not sr_all.is_done(dst, Path("train/glioma/b.jpg"))
